@@ -1,7 +1,11 @@
 ALTER TABLE requests
   ADD COLUMN deleted_at DATETIME NULL,
-  ADD COLUMN deleted_by_user_id BIGINT UNSIGNED NULL,
-  ADD KEY idx_requests_deleted_created (deleted_at, created_at),
+  ADD COLUMN deleted_by_user_id BIGINT UNSIGNED NULL;
+
+ALTER TABLE requests
+  ADD KEY idx_requests_deleted_created (deleted_at, created_at);
+
+ALTER TABLE requests
   ADD CONSTRAINT fk_requests_deleted_by FOREIGN KEY (deleted_by_user_id)
     REFERENCES users (id) ON DELETE SET NULL ON UPDATE CASCADE;
 
