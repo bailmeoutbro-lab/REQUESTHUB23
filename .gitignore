@@ -1,0 +1,18 @@
+# Secrets and local configuration
+server/.env
+server/.env.*
+!server/.env.example
+
+# Dependencies and generated output
+**/node_modules/
+server/public/
+web/dist/
+
+# Local uploads and runtime data
+server/uploads/
+*.log
+
+# Editor and operating system files
+.vscode/
+.DS_Store
+Thumbs.db

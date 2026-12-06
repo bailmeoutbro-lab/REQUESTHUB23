@@ -86,6 +86,43 @@ const upload = multer({
     callback(null, true);
   },
 });
+const imageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 1, fileSize: 2 * 1024 * 1024 },
+  fileFilter(_request, file, callback) {
+    if (!imageTypes.has(file.mimetype)) return callback(new HttpError(400, "Profile photos must be JPEG, PNG, or WebP images."));
+    callback(null, true);
+  },
+});
+
+function imageUploadMiddleware(request, response, next) {
+  imageUpload.single("photo")(request, response, (error) => {
+    if (error) return uploadError(error, request, response, next);
+    next();
+  });
+}
+
+function validateImage(file) {
+  if (!file) throw new HttpError(400, "Select a profile photo to upload.");
+  const { buffer, mimetype } = file;
+  const validSignature = mimetype === "image/png"
+    ? buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    : mimetype === "image/jpeg"
+      ? buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+      : mimetype === "image/webp"
+        ? buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP"
+        : false;
+  if (!validSignature) throw new HttpError(400, "The selected file is not a valid JPEG, PNG, or WebP image.");
+  return { data: buffer, type: mimetype };
+}
+
+function sendPhoto(response, photo) {
+  if (!photo?.data) throw new HttpError(404, "Profile photo not found.");
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.type(photo.type).send(photo.data);
+}
 
 function cookieToken(request) {
   const header = request.headers.cookie || "";
@@ -126,7 +163,8 @@ async function authenticate(request, _response, next) {
     if (!token || token.length < 40 || token.length > 100) throw new HttpError(401, "Authentication required.");
     const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
     const [rows] = await pool.execute(
-      `SELECT u.id, u.institutional_email, u.full_name, u.role, u.department_id
+      `SELECT u.id, u.institutional_email, u.full_name, u.role, u.department_id,
+        u.profile_photo_data IS NOT NULL AS hasProfilePhoto, u.updated_at AS updatedAt
        FROM auth_sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.is_active = TRUE
        LIMIT 1`,
@@ -240,11 +278,11 @@ app.use(cors({
     return callback(null, false);
   },
   credentials: true,
-  methods: ["GET", "POST", "PATCH", "OPTIONS"],
+  methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
 }));
 app.use(express.json({ limit: "64kb", strict: true }));
 app.use((request, response, next) => {
-  if (["POST", "PATCH"].includes(request.method)) return requireOrigin(request, response, next);
+  if (["POST", "PATCH", "DELETE"].includes(request.method)) return requireOrigin(request, response, next);
   next();
 });
 
@@ -259,7 +297,14 @@ app.get("/api/health", async (_request, response, next) => {
 
 app.post(
   "/api/auth/login",
-  rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }),
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Too many failed sign-in attempts. Please wait before trying again." },
+  }),
   async (request, response, next) => {
     try {
       const body = bodyObject(request);
@@ -268,7 +313,8 @@ app.post(
         throw new HttpError(400, "Enter a valid institutional email and password.");
       }
       const [rows] = await pool.execute(
-        `SELECT id, institutional_email, full_name, password_hash, role, department_id, is_active
+        `SELECT id, institutional_email, full_name, password_hash, role, department_id, is_active,
+          profile_photo_data IS NOT NULL AS hasProfilePhoto, updated_at AS updatedAt
          FROM users WHERE institutional_email = ? LIMIT 1`,
         [email],
       );
@@ -290,6 +336,8 @@ app.post(
           fullName: user.full_name,
           role: user.role,
           departmentId: user.department_id,
+          hasProfilePhoto: Boolean(user.hasProfilePhoto),
+          updatedAt: user.updatedAt,
         },
       });
     } catch (error) {
@@ -306,8 +354,41 @@ app.get("/api/auth/me", authenticate, (request, response) => {
       fullName: request.user.full_name,
       role: request.user.role,
       departmentId: request.user.department_id,
+      hasProfilePhoto: Boolean(request.user.hasProfilePhoto),
+      updatedAt: request.user.updatedAt,
     },
   });
+});
+
+app.get("/api/profile/photo", authenticate, requireRoles("faculty_staff", "mis", "administrator"), async (request, response, next) => {
+  try {
+    const [[photo]] = await pool.execute(
+      "SELECT profile_photo_data AS data, profile_photo_type AS type FROM users WHERE id = ?",
+      [request.user.id],
+    );
+    sendPhoto(response, photo);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/profile/photo", authenticate, requireRoles("faculty_staff", "mis", "administrator"), imageUploadMiddleware, async (request, response, next) => {
+  try {
+    const photo = validateImage(request.file);
+    await pool.execute(
+      "UPDATE users SET profile_photo_data = ?, profile_photo_type = ? WHERE id = ?",
+      [photo.data, photo.type, request.user.id],
+    );
+    const [[user]] = await pool.execute("SELECT updated_at AS updatedAt FROM users WHERE id = ?", [request.user.id]);
+    response.json({
+      success: true,
+      hasProfilePhoto: true,
+      updatedAt: user.updatedAt,
+      photoVersion: crypto.randomUUID(),
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/catalog/categories", authenticate, async (_request, response, next) => {
@@ -348,7 +429,8 @@ app.get("/api/mis/technicians", authenticate, requireRoles("mis", "administrator
   try {
     const [technicians] = await pool.query(
       `SELECT id, name, description, gender, specialization, experience_years AS experienceYears,
-        contact, availability, is_placeholder AS isPlaceholder, is_active AS isActive
+        contact, availability, is_placeholder AS isPlaceholder, is_active AS isActive,
+        photo_data IS NOT NULL AS hasPhoto, updated_at AS updatedAt
        FROM technicians WHERE is_active = TRUE ORDER BY name`,
     );
     response.json({ technicians });
@@ -357,13 +439,28 @@ app.get("/api/mis/technicians", authenticate, requireRoles("mis", "administrator
   }
 });
 
+app.get("/api/technicians/:id/photo", authenticate, requireRoles("mis", "administrator"), async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "technician ID");
+    const [[photo]] = await pool.execute(
+      `SELECT photo_data AS data, photo_type AS type FROM technicians
+       WHERE id = ? AND (is_active = TRUE OR ? = 'administrator')`,
+      [id, request.user.role],
+    );
+    sendPhoto(response, photo);
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/api/notifications", authenticate, async (request, response, next) => {
   try {
     const [notifications] = await pool.execute(
-      `SELECT id, request_id AS requestId, kind, title, message,
-        read_at AS readAt, created_at AS createdAt
-       FROM notifications WHERE user_id = ?
-       ORDER BY id DESC LIMIT 50`,
+      `SELECT n.id, n.request_id AS requestId, n.kind, n.title, n.message,
+        n.read_at AS readAt, n.created_at AS createdAt
+       FROM notifications n JOIN requests r ON r.id = n.request_id
+       WHERE n.user_id = ? AND r.deleted_at IS NULL
+       ORDER BY n.id DESC LIMIT 50`,
       [request.user.id],
     );
     response.json({
@@ -406,7 +503,7 @@ app.get("/api/admin/dashboard", requireAdmin, async (_request, response, next) =
         COALESCE(SUM(status = 'new'), 0) AS new_requests,
         COALESCE(SUM(status = 'in_progress'), 0) AS in_progress,
         COALESCE(SUM(status = 'resolved'), 0) AS resolved
-       FROM requests`,
+       FROM requests WHERE deleted_at IS NULL`,
     );
     const [[userCounts]] = await pool.query(
       `SELECT COUNT(*) AS total,
@@ -453,8 +550,8 @@ app.get("/api/admin/users", requireAdmin, async (request, response, next) => {
         u.department_id AS departmentId, d.name AS departmentName, u.is_active AS isActive,
         u.created_at AS createdAt, u.updated_at AS updatedAt
        FROM users u LEFT JOIN departments d ON d.id = u.department_id
-       ${where} ORDER BY u.created_at DESC LIMIT ? OFFSET ?`,
-      [...params, limit, (page - 1) * limit],
+       ${where} ORDER BY u.created_at DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
+      params,
     );
     response.json({ users, page, limit, total });
   } catch (error) {
@@ -712,10 +809,26 @@ app.get("/api/admin/technicians", requireAdmin, async (_request, response, next)
     const [technicians] = await pool.query(
       `SELECT id, name, description, gender, specialization, experience_years AS experienceYears,
         contact, availability, is_placeholder AS isPlaceholder, is_active AS isActive,
+        photo_data IS NOT NULL AS hasPhoto,
         created_at AS createdAt, updated_at AS updatedAt
        FROM technicians ORDER BY is_active DESC, name`,
     );
     response.json({ technicians });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/admin/technicians/:id/photo", requireAdmin, imageUploadMiddleware, async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "technician ID");
+    const photo = validateImage(request.file);
+    const [result] = await pool.execute(
+      "UPDATE technicians SET photo_data = ?, photo_type = ? WHERE id = ?",
+      [photo.data, photo.type, id],
+    );
+    if (!result.affectedRows) throw new HttpError(404, "Technician not found.");
+    response.json({ success: true, photoVersion: crypto.randomUUID() });
   } catch (error) {
     next(error);
   }
@@ -782,6 +895,11 @@ async function listRequests(request, response, next) {
     const search = typeof request.query.search === "string" ? request.query.search.trim().slice(0, 100) : "";
     const conditions = [];
     const params = [];
+    const includeDeleted = request.user.role === "administrator" && request.query.includeDeleted === "true";
+    if (request.user.role === "administrator" && request.query.includeDeleted !== undefined && !["true", "false"].includes(request.query.includeDeleted)) {
+      throw new HttpError(400, "Invalid removed-request filter.");
+    }
+    conditions.push(includeDeleted ? "r.deleted_at IS NOT NULL" : "r.deleted_at IS NULL");
     if (request.user.role === "faculty_staff") {
       conditions.push("r.requester_user_id = ?");
       params.push(request.user.id);
@@ -851,6 +969,7 @@ async function listRequests(request, response, next) {
     const [requests] = await pool.execute(
       `SELECT r.id, r.request_number AS requestNumber, r.title, r.priority, r.status,
         r.location, r.created_at AS submittedAt, r.updated_at AS updatedAt,
+        r.deleted_at AS deletedAt,
         u.full_name AS requesterName, u.institutional_email AS requesterEmail,
         d.name AS departmentName, c.name AS categoryName,
         a.full_name AS assignedMisName, r.assigned_mis_user_id AS assignedMisId,
@@ -861,7 +980,7 @@ async function listRequests(request, response, next) {
        LEFT JOIN users a ON a.id = r.assigned_mis_user_id
        LEFT JOIN technicians t ON t.id = r.assigned_technician_id
        ${where} ORDER BY ${sortColumn} ${direction}, r.id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
-        params,
+      params,
     );
     response.json({ requests, page, limit, total });
   } catch (error) {
@@ -870,6 +989,54 @@ async function listRequests(request, response, next) {
 }
 
 app.get("/api/requests", authenticate, requireRoles("faculty_staff", "mis", "administrator"), listRequests);
+
+app.delete("/api/requests/:id", requireAdmin, async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "request ID");
+    await withTransaction(async (connection) => {
+      const [[current]] = await connection.execute(
+        "SELECT request_number AS requestNumber, deleted_at AS deletedAt FROM requests WHERE id = ? FOR UPDATE",
+        [id],
+      );
+      if (!current) throw new HttpError(404, "Request not found.");
+      if (current.deletedAt) throw new HttpError(409, "This request has already been removed.");
+      await connection.execute(
+        "UPDATE requests SET deleted_at = UTC_TIMESTAMP(), deleted_by_user_id = ? WHERE id = ?",
+        [request.user.id, id],
+      );
+      await recordActivity(connection, request.user.id, "request_removed", "request", id, {
+        requestNumber: current.requestNumber,
+      });
+    });
+    response.json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/requests/:id/restore", requireAdmin, async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "request ID");
+    await withTransaction(async (connection) => {
+      const [[current]] = await connection.execute(
+        "SELECT request_number AS requestNumber, deleted_at AS deletedAt FROM requests WHERE id = ? FOR UPDATE",
+        [id],
+      );
+      if (!current) throw new HttpError(404, "Request not found.");
+      if (!current.deletedAt) throw new HttpError(409, "This request is not removed.");
+      await connection.execute(
+        "UPDATE requests SET deleted_at = NULL, deleted_by_user_id = NULL WHERE id = ?",
+        [id],
+      );
+      await recordActivity(connection, request.user.id, "request_restored", "request", id, {
+        requestNumber: current.requestNumber,
+      });
+    });
+    response.json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+});
 
 app.post(
   "/api/requests",
@@ -961,16 +1128,19 @@ app.get("/api/requests/:id", authenticate, requireRoles("faculty_staff", "mis", 
         r.assigned_technician_id AS assignedTechnicianId,
         r.title, r.description, r.assessment_note AS assessmentNote, r.priority, r.status, r.resolution_note AS resolutionNote,
         r.first_response_at AS firstResponseAt, r.resolved_at AS resolvedAt,
-        r.created_at AS submittedAt, r.updated_at AS updatedAt,
+        r.created_at AS submittedAt, r.updated_at AS updatedAt, r.deleted_at AS deletedAt,
         u.full_name AS requesterName, u.institutional_email AS requesterEmail,
+        u.profile_photo_data IS NOT NULL AS requesterHasProfilePhoto, u.updated_at AS requesterPhotoUpdatedAt,
         d.name AS departmentName, c.name AS categoryName, a.full_name AS assignedMisName,
+        a.profile_photo_data IS NOT NULL AS assignedMisHasProfilePhoto, a.updated_at AS assignedMisPhotoUpdatedAt,
         t.name AS assignedTechnicianName, t.availability AS assignedTechnicianAvailability,
         t.is_active AS assignedTechnicianActive
        FROM requests r JOIN users u ON u.id = r.requester_user_id
        LEFT JOIN departments d ON d.id = r.department_id JOIN request_categories c ON c.id = r.category_id
        LEFT JOIN users a ON a.id = r.assigned_mis_user_id
-       LEFT JOIN technicians t ON t.id = r.assigned_technician_id WHERE r.id = ?`,
-      [id],
+       LEFT JOIN technicians t ON t.id = r.assigned_technician_id
+       WHERE r.id = ? AND (r.deleted_at IS NULL OR ? = 'administrator')`,
+      [id, request.user.role],
     );
     const record = rows[0];
     if (!record) throw new HttpError(404, "Request not found.");
@@ -995,6 +1165,13 @@ app.get("/api/requests/:id", authenticate, requireRoles("faculty_staff", "mis", 
        FROM request_attachments WHERE request_id = ? ORDER BY id`,
       [id],
     );
+    const [comments] = await pool.execute(
+      `SELECT c.id, c.content, c.created_at AS createdAt,
+        u.id AS authorId, u.full_name AS authorName, u.role AS authorRole
+       FROM request_comments c JOIN users u ON u.id = c.author_user_id
+       WHERE c.request_id = ? ORDER BY c.created_at, c.id`,
+      [id],
+    );
     let rating = null;
     if (request.user.role === "faculty_staff") {
       const [ratings] = await pool.execute(
@@ -1003,33 +1180,147 @@ app.get("/api/requests/:id", authenticate, requireRoles("faculty_staff", "mis", 
       );
       rating = ratings[0] || null;
     }
-    response.json({ request: record, history, attachments, rating });
+    response.json({ request: record, history, attachments, comments, rating });
   } catch (error) {
     next(error);
   }
 });
 
+app.post("/api/requests/:id/comments", authenticate, requireRoles("faculty_staff", "mis"), async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "request ID");
+    const content = requiredText(bodyObject(request).content, "Comment", 5000);
+    const comment = await withTransaction(async (connection) => {
+      const [requests] = await connection.execute(
+        `SELECT requester_user_id AS requesterId, assigned_mis_user_id AS assignedMisId,
+          request_number AS requestNumber
+         FROM requests WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+        [id],
+      );
+      const current = requests[0];
+      if (!current || (request.user.role === "faculty_staff" && current.requesterId !== request.user.id)) {
+        throw new HttpError(404, "Request not found.");
+      }
+
+      const [insert] = await connection.execute(
+        "INSERT INTO request_comments (request_id, author_user_id, content) VALUES (?, ?, ?)",
+        [id, request.user.id, content],
+      );
+
+      let recipients;
+      if (request.user.role === "faculty_staff") {
+        if (current.assignedMisId) {
+          const [assignees] = await connection.execute(
+            "SELECT id FROM users WHERE id = ? AND role = 'mis' AND is_active = TRUE",
+            [current.assignedMisId],
+          );
+          recipients = assignees;
+        }
+        if (!recipients?.length) {
+          const [misUsers] = await connection.execute(
+            "SELECT id FROM users WHERE role = 'mis' AND is_active = TRUE",
+          );
+          recipients = misUsers;
+        }
+      } else {
+        recipients = [{ id: current.requesterId }];
+      }
+      const title = request.user.role === "faculty_staff"
+        ? "New comment on an ICT request"
+        : "New response to your ICT request";
+      const excerpt = content.replace(/\s+/g, " ").slice(0, 400);
+      for (const recipient of recipients) {
+        await createNotification(
+          connection,
+          recipient.id,
+          id,
+          "comment_added",
+          title,
+          `${current.requestNumber}: ${excerpt}`,
+        );
+      }
+
+      const [[created]] = await connection.execute(
+        `SELECT c.id, c.content, c.created_at AS createdAt,
+          u.id AS authorId, u.full_name AS authorName, u.role AS authorRole
+         FROM request_comments c JOIN users u ON u.id = c.author_user_id
+         WHERE c.id = ?`,
+        [insert.insertId],
+      );
+      return created;
+    });
+    response.status(201).json({ comment });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/requests/:id/people/:person/photo", authenticate, requireRoles("faculty_staff", "mis", "administrator"), async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "request ID");
+    const userColumn = request.params.person === "requester"
+      ? "r.requester_user_id"
+      : request.params.person === "mis"
+        ? "r.assigned_mis_user_id"
+        : null;
+    if (!userColumn) throw new HttpError(404, "Profile photo not found.");
+    const [rows] = await pool.execute(
+      `SELECT r.requester_user_id AS requesterId, p.profile_photo_data AS data, p.profile_photo_type AS type
+       FROM requests r LEFT JOIN users p ON p.id = ${userColumn}
+       WHERE r.id = ? AND (r.deleted_at IS NULL OR ? = 'administrator')`,
+      [id, request.user.role],
+    );
+    const record = rows[0];
+    if (!record || (request.user.role === "faculty_staff" && record.requesterId !== request.user.id)) {
+      throw new HttpError(404, "Profile photo not found.");
+    }
+    sendPhoto(response, record);
+  } catch (error) {
+    next(error);
+  }
+});
+
+async function getAuthorizedAttachment(request, id) {
+  const [rows] = await pool.execute(
+    `SELECT a.original_filename AS filename, a.storage_key AS storageKey,
+      a.media_type AS mediaType, r.requester_user_id AS requesterId
+     FROM request_attachments a JOIN requests r ON r.id = a.request_id
+     WHERE a.id = ? AND (r.deleted_at IS NULL OR ? = 'administrator')`,
+    [id, request.user.role],
+  );
+  const attachment = rows[0];
+  if (!attachment || (request.user.role === "faculty_staff" && attachment.requesterId !== request.user.id)) {
+    throw new HttpError(404, "Attachment not found.");
+  }
+  const storageKey = path.basename(attachment.storageKey);
+  if (storageKey !== attachment.storageKey) throw new HttpError(404, "Attachment not found.");
+  return { ...attachment, filePath: path.join(uploadDirectory, storageKey) };
+}
+
 app.get("/api/attachments/:id", authenticate, requireRoles("faculty_staff", "mis", "administrator"), async (request, response, next) => {
   try {
     const id = parseId(request.params.id, "attachment ID");
-    const [rows] = await pool.execute(
-      `SELECT a.original_filename AS filename, a.storage_key AS storageKey,
-        a.media_type AS mediaType, r.requester_user_id AS requesterId
-       FROM request_attachments a JOIN requests r ON r.id = a.request_id
-       WHERE a.id = ?`,
-      [id],
-    );
-    const attachment = rows[0];
-    if (!attachment || (request.user.role === "faculty_staff" && attachment.requesterId !== request.user.id)) {
-      throw new HttpError(404, "Attachment not found.");
-    }
-    const storageKey = path.basename(attachment.storageKey);
-    if (storageKey !== attachment.storageKey) throw new HttpError(404, "Attachment not found.");
+    const attachment = await getAuthorizedAttachment(request, id);
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.type(attachment.mediaType);
-    response.download(path.join(uploadDirectory, storageKey), attachment.filename, (error) => {
+    response.download(attachment.filePath, attachment.filename, (error) => {
       if (error && !response.headersSent) next(error);
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/attachments/:id/preview", authenticate, requireRoles("faculty_staff", "mis", "administrator"), async (request, response, next) => {
+  try {
+    const id = parseId(request.params.id, "attachment ID");
+    const attachment = await getAuthorizedAttachment(request, id);
+    if (!imageTypes.has(attachment.mediaType)) throw new HttpError(415, "Only image attachments can be previewed.");
+    const image = await fs.readFile(attachment.filePath);
+    response.setHeader("Cache-Control", "private, no-store");
+    response.setHeader("Content-Disposition", "inline");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.type(attachment.mediaType).send(image);
   } catch (error) {
     next(error);
   }
@@ -1045,7 +1336,7 @@ app.patch("/api/requests/:id", authenticate, requireRoles("mis", "administrator"
     }
     await withTransaction(async (connection) => {
       const [rows] = await connection.execute(
-        "SELECT id, status, assigned_mis_user_id, assigned_technician_id FROM requests WHERE id = ? FOR UPDATE",
+        "SELECT id, status, assigned_mis_user_id, assigned_technician_id FROM requests WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
         [id],
       );
       const current = rows[0];
@@ -1215,7 +1506,7 @@ app.post("/api/requests/:id/rating", authenticate, requireRoles("faculty_staff")
     const comment = body.comment === undefined || body.comment === null ? null : requiredText(body.comment, "Comment", 1000);
     await withTransaction(async (connection) => {
       const [rows] = await connection.execute(
-        "SELECT requester_user_id, status FROM requests WHERE id = ? FOR UPDATE",
+        "SELECT requester_user_id, status FROM requests WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
         [id],
       );
       if (!rows.length || rows[0].requester_user_id !== request.user.id) throw new HttpError(404, "Request not found.");
@@ -1236,25 +1527,26 @@ app.get("/api/admin/reports", requireAdmin, async (request, response, next) => {
   try {
     const filters = dateFilters(request);
     const date = addDateConditions(filters);
+    const activeDateSql = `WHERE r.deleted_at IS NULL${date.sql ? ` AND ${date.sql.slice(6)}` : ""}`;
     const [byStatus] = await pool.execute(
-      `SELECT r.status, COUNT(*) AS total FROM requests r ${date.sql} GROUP BY r.status ORDER BY r.status`,
+      `SELECT r.status, COUNT(*) AS total FROM requests r ${activeDateSql} GROUP BY r.status ORDER BY r.status`,
       date.params,
     );
     const [byCategory] = await pool.execute(
       `SELECT c.id, c.name, COUNT(r.id) AS total FROM request_categories c
-       LEFT JOIN requests r ON r.category_id = c.id ${date.sql ? `AND ${date.sql.slice(6)}` : ""}
+       LEFT JOIN requests r ON r.category_id = c.id AND r.deleted_at IS NULL ${date.sql ? `AND ${date.sql.slice(6)}` : ""}
        GROUP BY c.id, c.name ORDER BY total DESC, c.name`,
       date.params,
     );
     const [byDepartment] = await pool.execute(
       `SELECT d.id, COALESCE(d.name, 'Unassigned') AS name, COUNT(r.id) AS total
-       FROM requests r LEFT JOIN departments d ON d.id = r.department_id ${date.sql}
+       FROM requests r LEFT JOIN departments d ON d.id = r.department_id ${activeDateSql}
        GROUP BY d.id, d.name ORDER BY total DESC, name`,
       date.params,
     );
     const [weeklyMonthly] = await pool.execute(
       `SELECT DATE_FORMAT(r.created_at, '%x-W%v') AS week, DATE_FORMAT(r.created_at, '%Y-%m') AS month,
-        COUNT(*) AS total FROM requests r ${date.sql}
+        COUNT(*) AS total FROM requests r ${activeDateSql}
        GROUP BY week, month ORDER BY MIN(r.created_at)`,
       date.params,
     );
@@ -1263,19 +1555,19 @@ app.get("/api/admin/reports", requireAdmin, async (request, response, next) => {
         SUM(r.status IN ('new', 'in_progress', 'waiting_on_requester')) AS openRequests,
         COUNT(r.id) AS totalRequests
        FROM users u LEFT JOIN requests r ON r.assigned_mis_user_id = u.id
-         ${date.sql ? `AND ${date.sql.slice(6)}` : ""}
+          AND r.deleted_at IS NULL ${date.sql ? `AND ${date.sql.slice(6)}` : ""}
        WHERE u.role = 'mis' GROUP BY u.id, u.full_name ORDER BY openRequests DESC, u.full_name`,
       date.params,
     );
     const [[timings]] = await pool.execute(
       `SELECT AVG(TIMESTAMPDIFF(MINUTE, r.created_at, r.first_response_at)) AS averageResponseMinutes,
         AVG(TIMESTAMPDIFF(MINUTE, r.created_at, r.resolved_at)) AS averageResolutionMinutes
-       FROM requests r ${date.sql}`,
+       FROM requests r ${activeDateSql}`,
       date.params,
     );
     const [[satisfaction]] = await pool.execute(
       `SELECT AVG(s.rating) AS averageRating, COUNT(s.id) AS ratingCount
-       FROM satisfaction_ratings s JOIN requests r ON r.id = s.request_id ${date.sql}`,
+       FROM satisfaction_ratings s JOIN requests r ON r.id = s.request_id ${activeDateSql}`,
       date.params,
     );
     response.json({ filters, byStatus, byCategory, byDepartment, weeklyMonthly, workload, timings, satisfaction });
@@ -1295,8 +1587,8 @@ app.get("/api/admin/activity", requireAdmin, async (request, response, next) => 
         a.affected_record_id AS recordId, a.details, a.created_at AS createdAt,
         u.full_name AS actorName, u.institutional_email AS actorEmail
        FROM activity_logs a LEFT JOIN users u ON u.id = a.actor_user_id
-       ${where} ORDER BY a.id DESC LIMIT ?`,
-      params,
+       ${where} ORDER BY a.id DESC LIMIT ${limit}`,
+      before ? [before] : [],
     );
     response.json({ activity: items, nextCursor: items.length === limit ? items[items.length - 1].id : null });
   } catch (error) {

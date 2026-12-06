@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import universityLogo from "../../assets/Logo-DOh1oyg8.png";
 import { api, exportCsv, queryString } from "./api.js";
 import { Icon } from "./icons.jsx";
@@ -60,6 +61,83 @@ function dateTime(value) {
 
 function initials(name = "") {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+}
+
+function photoUrl(path, updatedAt, photoVersion) {
+  const version = photoVersion || (updatedAt ? new Date(updatedAt).getTime() : "");
+  return `${path}${version ? `?v=${version}` : ""}`;
+}
+
+function Avatar({ name, photo, className = "" }) {
+  return <span className={`avatar ${className}`}>{photo ? <img src={photo} alt="" /> : initials(name)}</span>;
+}
+
+function ImagePreviewModal({ image, onClose }) {
+  if (!image) return null;
+  return createPortal(
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="image-preview-modal" role="dialog" aria-modal="true" aria-labelledby="image-preview-title">
+        <button type="button" className="icon-button image-preview-close" aria-label="Close image preview" onClick={onClose}><Icon name="close" /></button>
+        <img src={image.source} alt={image.name} />
+        <p id="image-preview-title">{image.name}</p>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
+function SelectedImagePreviews({ files, onPreview }) {
+  const [images, setImages] = useState([]);
+  useEffect(() => {
+    const previews = files
+      .filter((file) => file.type.startsWith("image/"))
+      .map((file) => ({ file, source: URL.createObjectURL(file) }));
+    setImages(previews);
+    return () => previews.forEach((image) => URL.revokeObjectURL(image.source));
+  }, [files]);
+  if (!images.length) return null;
+  return (
+    <div className="upload-image-previews">
+      {images.map((image) => (
+        <button type="button" className="upload-image-preview" key={`${image.file.name}-${image.file.lastModified}`} onClick={() => onPreview({ source: image.source, name: image.file.name })}>
+          <img src={image.source} alt="" />
+          <span>{image.file.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function RequestProfileCard({ label, name, subtitle, photo }) {
+  return (
+    <div className="request-profile-card">
+      <Avatar name={name} photo={photo} className="avatar-large" />
+      <div><small>{label}</small><strong>{name}</strong>{subtitle && <span>{subtitle}</span>}</div>
+    </div>
+  );
+}
+
+function ProfileAvatar({ user, className = "" }) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const photo = user.hasProfilePhoto ? photoUrl("/api/profile/photo", user.updatedAt, user.photoVersion) : "";
+  return (
+    <>
+      <button type="button" className={`profile-avatar-button ${className}`} onClick={() => setPreviewOpen(true)} aria-label="Preview profile picture" title="Preview profile picture">
+        <Avatar name={user.fullName} photo={photo} className={className} />
+      </button>
+      {previewOpen && createPortal(
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPreviewOpen(false); }}>
+          <section className="profile-preview-modal" role="dialog" aria-modal="true" aria-labelledby="profile-preview-title">
+            <button type="button" className="icon-button profile-preview-close" aria-label="Close profile picture preview" onClick={() => setPreviewOpen(false)}><Icon name="close" /></button>
+            <Avatar name={user.fullName} photo={photo} className="profile-preview-avatar" />
+            <h2 id="profile-preview-title">{user.fullName}</h2>
+            <p>{ROLE_LABELS[user.role]}</p>
+          </section>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
 }
 
 function ErrorMessage({ children }) {
@@ -171,14 +249,14 @@ function Login({ onLogin, initialError }) {
             <div className="login-mark"><Icon name="shield" size={22} /></div>
             <p className="eyebrow">REQUESTHUB PORTAL</p>
             <h1>Welcome back</h1>
-            <p className="page-description login-description">Enter your institutional account details to continue.</p>
+            <p className="page-description login-description">Use your Liceo Email</p>
             <ErrorMessage>{error}</ErrorMessage>
             <form onSubmit={submit} className="form-stack login-form">
               <label>Email address<input autoComplete="username" type="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@liceo.edu.ph" /></label>
               <label>Password<input autoComplete="current-password" type="password" required maxLength={72} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /></label>
               <Button type="submit" disabled={busy} className="button-block">{busy ? "Signing in…" : "Sign in"} <Icon name="chevron" size={17} /></Button>
             </form>
-            <p className="login-footnote">Accounts are managed by your RequestHub administrator.</p>
+            <p className="login-footnote">2026 ICT4</p>
           </div>
         </section>
       </div>
@@ -220,7 +298,7 @@ function NotificationBell({ notifications, unreadCount, onNavigate, onRefresh })
 
 function AppShell({ user, onLogout, children, navigation, page, setPage, notifications, unreadCount, refreshNotifications, onOpenRequest }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [openProfileMenu, setOpenProfileMenu] = useState(null);
   const pageTitle = navigation.find((item) => item.id === page)?.label || "Overview";
 
   return (
@@ -243,10 +321,10 @@ function AppShell({ user, onLogout, children, navigation, page, setPage, notific
         <div className="sidebar-bottom">
           <div className="campus-card"><div className="campus-dot" /><div><strong>Main Campus</strong><span>ICT support system</span></div></div>
           <div className="sidebar-profile">
-            <span className="avatar">{initials(user.fullName)}</span>
+            <ProfileAvatar user={user} />
             <span className="profile-copy"><strong>{user.fullName}</strong><small>{ROLE_LABELS[user.role]}</small></span>
-            <button className="icon-button profile-menu-trigger" aria-label="Open profile menu" onClick={() => setProfileOpen((current) => !current)}><Icon name="menu" size={17} /></button>
-            {profileOpen && <div className="profile-menu"><button onClick={() => { setPage("settings"); setProfileOpen(false); }}>Account settings</button><button className="profile-logout" onClick={onLogout}><Icon name="logout" size={15} /> Sign out</button></div>}
+            <button className="icon-button profile-menu-trigger" aria-label="Open sidebar profile menu" aria-expanded={openProfileMenu === "sidebar"} aria-controls="sidebar-profile-menu" onClick={() => setOpenProfileMenu((current) => current === "sidebar" ? null : "sidebar")}><Icon name="menu" size={17} /></button>
+            {openProfileMenu === "sidebar" && <div className="profile-menu" id="sidebar-profile-menu"><button onClick={() => { setPage("settings"); setOpenProfileMenu(null); }}>Account settings</button><button className="profile-logout" onClick={onLogout}><Icon name="logout" size={15} /> Sign out</button></div>}
           </div>
         </div>
       </aside>
@@ -261,8 +339,8 @@ function AppShell({ user, onLogout, children, navigation, page, setPage, notific
               setPage(requestId === "all" ? "notifications" : "requests");
               if (requestId !== "all") onOpenRequest(requestId);
             }} />
-            <button className="topbar-user" onClick={() => setProfileOpen((current) => !current)}><span className="avatar avatar-small">{initials(user.fullName)}</span><span>{user.fullName.split(" ")[0]}</span><Icon name="chevron" size={14} /></button>
-            {profileOpen && <div className="topbar-profile-menu"><span>{ROLE_LABELS[user.role]}</span><button onClick={() => { setPage("settings"); setProfileOpen(false); }}>Account settings</button><button onClick={onLogout}>Sign out</button></div>}
+            <div className="topbar-user"><ProfileAvatar user={user} className="avatar-small" /><button className="topbar-user-menu" aria-label="Open profile menu" aria-expanded={openProfileMenu === "topbar"} aria-controls="topbar-profile-menu" onClick={() => setOpenProfileMenu((current) => current === "topbar" ? null : "topbar")}><span>{user.fullName.split(" ")[0]}</span><Icon name="chevron" size={14} /></button></div>
+            {openProfileMenu === "topbar" && <div className="topbar-profile-menu" id="topbar-profile-menu"><span>{ROLE_LABELS[user.role]}</span><button onClick={() => { setPage("settings"); setOpenProfileMenu(null); }}>Account settings</button><button onClick={onLogout}>Sign out</button></div>}
           </div>
         </header>
         <main className="content-area">{children}</main>
@@ -272,7 +350,7 @@ function AppShell({ user, onLogout, children, navigation, page, setPage, notific
   );
 }
 
-function RequestTable({ requests, loading, error, emptyTitle, onOpen, onPage, page, total, limit, currentUser }) {
+function RequestTable({ requests, loading, error, emptyTitle, onOpen, onPage, page, total, limit, currentUser, onRemoveRequest, onRestoreRequest, busyRequestId }) {
   if (loading) return <Loading label="Loading support requests…" />;
   if (error) return <ErrorMessage>{error}</ErrorMessage>;
   if (!requests.length) return <EmptyState icon="file" title={emptyTitle || "No requests found"} detail="Try adjusting your filters, or submit a new ICT support request." />;
@@ -287,9 +365,9 @@ function RequestTable({ requests, loading, error, emptyTitle, onOpen, onPage, pa
             {currentUser !== "faculty_staff" && <td><strong className="table-primary">{request.requesterName}</strong><span className="table-secondary">{request.departmentName || "No department"}</span></td>}
             <td><span className="table-primary">{request.categoryName}</span></td>
             <td><PriorityBadge priority={request.priority} /></td>
-            <td><StatusBadge status={request.status} /></td>
+            <td><StatusBadge status={request.status} />{request.deletedAt && <span className="account-state account-inactive">Removed</span>}</td>
             <td><span className="table-date">{dateTime(request.submittedAt)}</span></td>
-            <td><button className="icon-button row-open" aria-label={`Open ${request.requestNumber}`} onClick={(event) => { event.stopPropagation(); onOpen(request.id); }}><Icon name="chevron" /></button></td>
+            <td><div className="request-row-actions"><button className="icon-button row-open" aria-label={`Open ${request.requestNumber}`} onClick={(event) => { event.stopPropagation(); onOpen(request.id); }}><Icon name="chevron" /></button>{currentUser === "administrator" && (request.deletedAt ? <button className="text-button" disabled={busyRequestId === request.id} onClick={(event) => { event.stopPropagation(); onRestoreRequest(request); }}>{busyRequestId === request.id ? "Restoring…" : "Restore"}</button> : <button className="text-button request-remove-button" disabled={busyRequestId === request.id} onClick={(event) => { event.stopPropagation(); onRemoveRequest(request); }}>{busyRequestId === request.id ? "Removing…" : "Remove"}</button>)}</div></td>
           </tr>
         ))}</tbody>
       </table>
@@ -323,13 +401,14 @@ function RequestFilters({ filters, onChange, role, catalog, assignees }) {
       <select aria-label="Filter by category" value={filters.categoryId} onChange={(event) => onChange("categoryId", event.target.value)}><option value="">All categories</option>{catalog.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
       {role !== "faculty_staff" && <select aria-label="Filter by department" value={filters.departmentId} onChange={(event) => onChange("departmentId", event.target.value)}><option value="">All departments</option>{catalog.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
       {role === "administrator" && <select aria-label="Filter by MIS assignee" value={filters.assignedMisId} onChange={(event) => onChange("assignedMisId", event.target.value)}><option value="">All MIS personnel</option>{assignees.map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}</select>}
+      {role === "administrator" && <label className="checkbox-label request-removed-filter"><input type="checkbox" checked={filters.includeDeleted} onChange={(event) => onChange("includeDeleted", event.target.checked)} />Include removed</label>}
       <label className="date-filter"><span>From</span><input type="date" aria-label="Submission date from" value={filters.submittedFrom} onChange={(event) => onChange("submittedFrom", event.target.value)} /></label>
       <label className="date-filter"><span>To</span><input type="date" aria-label="Submission date to" value={filters.submittedTo} onChange={(event) => onChange("submittedTo", event.target.value)} /></label>
     </div>
   );
 }
 
-const DEFAULT_FILTERS = { search: "", status: "", priority: "", categoryId: "", departmentId: "", submittedFrom: "", submittedTo: "" };
+const DEFAULT_FILTERS = { search: "", status: "", priority: "", categoryId: "", departmentId: "", submittedFrom: "", submittedTo: "", includeDeleted: false };
 
 function RequestList({ role, onOpen, onCreate }) {
   const catalog = useCatalog();
@@ -341,6 +420,8 @@ function RequestList({ role, onOpen, onCreate }) {
   const [sort, setSort] = useState("submitted");
   const [direction, setDirection] = useState("desc");
   const [assignees, setAssignees] = useState([]);
+  const [notice, setNotice] = useState("");
+  const [busyRequestId, setBusyRequestId] = useState(null);
   const query = useMemo(() => ({ ...filters, page, limit: 25, sort, direction }), [filters, page, sort, direction]);
   useEffect(() => {
     if (role !== "administrator") return;
@@ -366,6 +447,37 @@ function RequestList({ role, onOpen, onCreate }) {
     setFilters((current) => ({ ...current, [key]: value }));
   }
 
+  async function removeRequest(record) {
+    if (!window.confirm(`Remove request ${record.requestNumber}? It will be hidden from the normal request lists, but its history will be kept and it can be restored.`)) return;
+    setBusyRequestId(record.id);
+    setError("");
+    setNotice("");
+    try {
+      await api(`/api/requests/${record.id}`, { method: "DELETE" });
+      setNotice(`Request ${record.requestNumber} was removed. Its history is preserved.`);
+      await loadRequests();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusyRequestId(null);
+    }
+  }
+
+  async function restoreRequest(record) {
+    setBusyRequestId(record.id);
+    setError("");
+    setNotice("");
+    try {
+      await api(`/api/requests/${record.id}/restore`, { method: "POST", body: JSON.stringify({}) });
+      setNotice(`Request ${record.requestNumber} was restored.`);
+      await loadRequests();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusyRequestId(null);
+    }
+  }
+
   function exportCurrentPage() {
     exportCsv("requesthub-requests.csv", result.requests.map((item) => ({
       "Request number": item.requestNumber,
@@ -389,10 +501,11 @@ function RequestList({ role, onOpen, onCreate }) {
           <div><h2>All requests</h2><p>{result.total} total {result.total === 1 ? "request" : "requests"}</p></div>
           <Button variant="secondary" icon="download" onClick={exportCurrentPage} disabled={!result.requests.length}>Export CSV</Button>
         </div>
+        <Notice>{notice}</Notice>
         <ErrorMessage>{catalog.error}</ErrorMessage>
         <RequestFilters filters={filters} onChange={changeFilter} role={role} catalog={catalog} assignees={assignees} />
         <div className="table-sort"><span><Icon name="filter" size={15} /> Sort by</span><select aria-label="Sort requests by" value={`${sort}:${direction}`} onChange={(event) => { const [nextSort, nextDirection] = event.target.value.split(":"); setSort(nextSort); setDirection(nextDirection); }}><option value="submitted:desc">Submission date · newest</option><option value="submitted:asc">Submission date · oldest</option><option value="requestNumber:asc">Request number · ascending</option><option value="requestNumber:desc">Request number · descending</option><option value="requester:asc">Requester · A–Z</option><option value="department:asc">Department · A–Z</option><option value="category:asc">Category · A–Z</option><option value="priority:desc">Priority · highest</option><option value="status:asc">Status · A–Z</option><option value="assignedMis:asc">MIS assignee · A–Z</option></select></div>
-        <RequestTable requests={result.requests} loading={loading} error={error} emptyTitle="No requests match" onOpen={onOpen} page={page} onPage={setPage} total={result.total} limit={25} currentUser={role} />
+        <RequestTable requests={result.requests} loading={loading} error={error} emptyTitle="No requests match" onOpen={onOpen} onRemoveRequest={removeRequest} onRestoreRequest={restoreRequest} busyRequestId={busyRequestId} page={page} onPage={setPage} total={result.total} limit={25} currentUser={role} />
       </section>
     </>
   );
@@ -402,6 +515,7 @@ function NewRequest({ user, onCreated, onCancel }) {
   const { categories, departments, error: catalogError } = useCatalog();
   const [form, setForm] = useState({ title: "", categoryId: "", departmentId: user.departmentId || "", location: "", priority: "normal", description: "" });
   const [files, setFiles] = useState([]);
+  const [previewImage, setPreviewImage] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -439,9 +553,11 @@ function NewRequest({ user, onCreated, onCancel }) {
           </div>
           <label>Describe the issue<textarea value={form.description} minLength={10} maxLength={10000} required rows={5} placeholder="What happened? What were you trying to do? Include any error messages that will help our team." onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
           <label className="upload-field"><span><Icon name="file" size={18} /><span><strong>Attach screenshots or files</strong><small>PDF, PNG, JPEG, WebP, or TXT · up to 3 files · 5 MB each</small></span></span><input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" onChange={(event) => setFiles([...event.target.files].slice(0, 3))} />{files.length > 0 && <small>{files.map((file) => file.name).join(", ")}</small>}</label>
+          <SelectedImagePreviews files={files} onPreview={setPreviewImage} />
           <div className="form-actions"><Button variant="secondary" type="button" onClick={onCancel}>Cancel</Button><Button type="submit" disabled={busy || !departments.length}>{busy ? "Submitting…" : "Submit support request"} <Icon name="chevron" size={16} /></Button></div>
         </form>
       </section>
+      <ImagePreviewModal image={previewImage} onClose={() => setPreviewImage(null)} />
     </>
   );
 }
@@ -457,6 +573,9 @@ function RequestDetail({ requestId, role, user, onClose, onChanged }) {
   const [management, setManagement] = useState({});
   const [rating, setRating] = useState(5);
   const [ratingComment, setRatingComment] = useState("");
+  const [previewImage, setPreviewImage] = useState(null);
+  const [commentText, setCommentText] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -538,6 +657,29 @@ function RequestDetail({ requestId, role, user, onClose, onChanged }) {
     }
   }
 
+  async function submitComment(event) {
+    event.preventDefault();
+    const content = commentText.trim();
+    if (!content) return;
+    setCommentBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      const result = await api(`/api/requests/${requestId}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      });
+      setDetails((current) => ({ ...current, comments: [...(current.comments || []), result.comment] }));
+      setCommentText("");
+      setSaved("Comment posted.");
+      onChanged();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setCommentBusy(false);
+    }
+  }
+
   async function downloadAttachment(attachment) {
     setError("");
     try {
@@ -573,18 +715,29 @@ function RequestDetail({ requestId, role, user, onClose, onChanged }) {
         {loading ? <Loading label="Loading request details…" /> : error && !request ? <ErrorMessage>{error}</ErrorMessage> : request && (
           <div className="detail-content">
             <ErrorMessage>{error}</ErrorMessage><Notice>{saved}</Notice>
-            <div className="detail-title-row"><div><h3>{request.title}</h3><p>Submitted {dateTime(request.submittedAt)}</p></div><StatusBadge status={request.status} /></div>
-            <div className="detail-facts"><div><span>Requester</span><strong>{request.requesterName}</strong><small>{request.requesterEmail}</small></div><div><span>Department</span><strong>{request.departmentName || "Not specified"}</strong></div><div><span>Location</span><strong>{request.location || "Not specified"}</strong></div><div><span>Category & priority</span><strong>{request.categoryName} · {PRIORITY_LABELS[request.priority]}</strong></div><div><span>Assigned MIS personnel</span><strong>{request.assignedMisName || "Unassigned"}</strong></div><div><span>Assigned technician</span><strong>{request.assignedTechnicianName || "Unassigned"}</strong></div><div><span>First response</span><strong>{dateTime(request.firstResponseAt)}</strong></div></div>
+            <div className="detail-title-row"><div><h3>{request.title}</h3><p>Submitted {dateTime(request.submittedAt)}</p></div><div className="request-detail-status"><StatusBadge status={request.status} />{request.deletedAt && <span className="account-state account-inactive">Removed</span>}</div></div>
+            {role === "mis" && <RequestProfileCard label="Faculty requester" name={request.requesterName} subtitle={request.requesterEmail} photo={request.requesterHasProfilePhoto ? photoUrl(`/api/requests/${request.id}/people/requester/photo`, request.requesterPhotoUpdatedAt) : ""} />}
+            {role === "faculty_staff" && request.assignedMisId && <RequestProfileCard label="Assigned MIS personnel" name={request.assignedMisName} subtitle="Your ICT support contact" photo={request.assignedMisHasProfilePhoto ? photoUrl(`/api/requests/${request.id}/people/mis/photo`, request.assignedMisPhotoUpdatedAt) : ""} />}
+            <div className="detail-facts">{role !== "mis" && <div><span>Requester</span><strong>{request.requesterName}</strong><small>{request.requesterEmail}</small></div>}<div><span>Department</span><strong>{request.departmentName || "Not specified"}</strong></div><div><span>Location</span><strong>{request.location || "Not specified"}</strong></div><div><span>Category & priority</span><strong>{request.categoryName} · {PRIORITY_LABELS[request.priority]}</strong></div>{!(role === "faculty_staff" && request.assignedMisId) && <div><span>Assigned MIS personnel</span><strong>{request.assignedMisName || "Unassigned"}</strong></div>}<div><span>Assigned technician</span><strong>{request.assignedTechnicianName || "Unassigned"}</strong></div><div><span>First response</span><strong>{dateTime(request.firstResponseAt)}</strong></div></div>
             <div className="detail-section"><h4>Issue description</h4><p className="detail-body">{request.description}</p></div>
             {request.assessmentNote && <div className="detail-section"><h4>Assessment</h4><p className="detail-body">{request.assessmentNote}</p></div>}
             {request.resolutionNote && <div className="detail-section"><h4>Resolution</h4><p className="detail-body">{request.resolutionNote}</p><small>Resolved {dateTime(request.resolvedAt)}</small></div>}
-            {!!details.attachments.length && <div className="detail-section"><h4>Attachments</h4><div className="attachment-list">{details.attachments.map((attachment) => <button key={attachment.id} className="attachment-link" onClick={() => downloadAttachment(attachment)}><Icon name="file" size={17} /><span>{attachment.filename}<small>{Math.max(1, Math.ceil(attachment.byteSize / 1024))} KB</small></span><Icon name="download" size={16} /></button>)}</div></div>}
+            {!!details.attachments.length && <div className="detail-section"><h4>Attachments</h4><div className="attachment-preview-grid">{details.attachments.filter((item) => item.mediaType.startsWith("image/")).map((attachment) => <div className="attachment-preview-card" key={attachment.id}><button type="button" className="attachment-preview-open" onClick={() => setPreviewImage({ source: `/api/attachments/${attachment.id}/preview`, name: attachment.filename })}><img src={`/api/attachments/${attachment.id}/preview`} alt={attachment.filename} /><span>{attachment.filename}</span></button><button type="button" className="attachment-preview-download" onClick={() => downloadAttachment(attachment)}><Icon name="download" size={14} /> Download</button></div>)}{details.attachments.filter((item) => !item.mediaType.startsWith("image/")).map((attachment) => <button key={attachment.id} className="attachment-link" onClick={() => downloadAttachment(attachment)}><Icon name="file" size={17} /><span>{attachment.filename}<small>{Math.max(1, Math.ceil(attachment.byteSize / 1024))} KB</small></span><Icon name="download" size={16} /></button>)}</div></div>}
+            <div className="detail-section request-comments-section">
+              <h4>Conversation <span className="comment-count">{(details.comments || []).length}</span></h4>
+              {details.comments?.length
+                ? <div className="request-comments-list">{details.comments.map((comment) => <article className={`request-comment comment-${comment.authorRole}`} key={comment.id}><header><div><strong>{comment.authorName}</strong><span>{ROLE_LABELS[comment.authorRole] || "Support"}</span></div><time>{dateTime(comment.createdAt)}</time></header><p>{comment.content}</p></article>)}</div>
+                : <p className="comments-empty">No comments yet. Use this thread to ask a question or share an update.</p>}
+              {role !== "administrator" && <form className="request-comment-form" onSubmit={submitComment}><label htmlFor="request-comment-input">Add a comment<textarea id="request-comment-input" rows={3} maxLength={5000} required value={commentText} onChange={(event) => setCommentText(event.target.value)} placeholder="Ask a question or share an update with the support team" /></label><div><small>{commentText.length}/5000</small><Button type="submit" disabled={commentBusy || !commentText.trim()}>{commentBusy ? "Posting…" : "Post comment"}</Button></div></form>}
+            </div>
             {role === "faculty_staff" && request.status === "resolved" && !details.rating && <form className="rating-box" onSubmit={submitRating}><h4>How was your support experience?</h4><label>Rating<select value={rating} onChange={(event) => setRating(Number(event.target.value))}><option value={5}>5 — Excellent</option><option value={4}>4 — Good</option><option value={3}>3 — Satisfactory</option><option value={2}>2 — Needs improvement</option><option value={1}>1 — Poor</option></select></label><label>Feedback (optional)<textarea maxLength={1000} value={ratingComment} onChange={(event) => setRatingComment(event.target.value)} placeholder="Share a brief note about your experience" /></label><Button type="submit" disabled={busy}>Submit feedback</Button></form>}
             {details.rating && <div className="rating-display"><strong>Your rating: {"★".repeat(details.rating.rating)}{"☆".repeat(5 - details.rating.rating)}</strong>{details.rating.comment && <p>{details.rating.comment}</p>}</div>}
-            {(role === "mis" || role === "administrator") && <div className="detail-section management-section"><h4>Manage request</h4><div className="form-grid"><label>Assigned MIS personnel<select value={management.assignedMisId || ""} onChange={(event) => setManagement({ ...management, assignedMisId: event.target.value })}><option value="">Unassigned</option>{assignees.map((person) => <option key={person.id} value={person.id}>{person.fullName}{Number(person.id) === Number(user.id) ? " (you)" : ""}</option>)}</select></label><label>Assigned technician<select value={management.assignedTechnicianId || ""} onChange={(event) => setManagement({ ...management, assignedTechnicianId: event.target.value })}><option value="">Unassigned</option>{technicians.map((person) => <option key={person.id} value={person.id} disabled={Number(person.id) !== Number(request.assignedTechnicianId) && (!person.isActive || person.availability !== "Available")}>{person.name}{!person.isActive ? " (removed)" : person.availability !== "Available" ? " (unavailable)" : ""}</option>)}</select></label><label>Status<select value={management.status} onChange={(event) => setManagement({ ...management, status: event.target.value })}>{(statuses[request.status] || [request.status]).map((value) => <option value={value} key={value}>{STATUS_LABELS[value]}</option>)}</select></label></div><label>Assessment / work notes<textarea rows={3} maxLength={10000} value={management.assessmentNote} onChange={(event) => setManagement({ ...management, assessmentNote: event.target.value })} placeholder="Assessment, troubleshooting, or a progress update" /></label><label>Resolution notes<textarea rows={3} maxLength={10000} value={management.resolutionNote} onChange={(event) => setManagement({ ...management, resolutionNote: event.target.value })} placeholder="Required to resolve a request" /></label><Button disabled={busy} onClick={saveUpdates}>{busy ? "Saving…" : "Save updates"}</Button></div>}
+            {request.deletedAt && <Notice tone="warning">This request is removed from active lists. Restore it from the request list to manage it again.</Notice>}
+            {(role === "mis" || role === "administrator") && !request.deletedAt && <div className="detail-section management-section"><h4>Manage request</h4><div className="form-grid"><label>Assigned MIS personnel<select value={management.assignedMisId || ""} onChange={(event) => setManagement({ ...management, assignedMisId: event.target.value })}><option value="">Unassigned</option>{assignees.map((person) => <option key={person.id} value={person.id}>{person.fullName}{Number(person.id) === Number(user.id) ? " (you)" : ""}</option>)}</select></label><label>Assigned technician<select value={management.assignedTechnicianId || ""} onChange={(event) => setManagement({ ...management, assignedTechnicianId: event.target.value })}><option value="">Unassigned</option>{technicians.map((person) => <option key={person.id} value={person.id} disabled={Number(person.id) !== Number(request.assignedTechnicianId) && (!person.isActive || person.availability !== "Available")}>{person.name}{!person.isActive ? " (removed)" : person.availability !== "Available" ? " (unavailable)" : ""}</option>)}</select></label><label>Status<select value={management.status} onChange={(event) => setManagement({ ...management, status: event.target.value })}>{(statuses[request.status] || [request.status]).map((value) => <option value={value} key={value}>{STATUS_LABELS[value]}</option>)}</select></label></div><label>Assessment / work notes<textarea rows={3} maxLength={10000} value={management.assessmentNote} onChange={(event) => setManagement({ ...management, assessmentNote: event.target.value })} placeholder="Assessment, troubleshooting, or a progress update" /></label><label>Resolution notes<textarea rows={3} maxLength={10000} value={management.resolutionNote} onChange={(event) => setManagement({ ...management, resolutionNote: event.target.value })} placeholder="Required to resolve a request" /></label><Button disabled={busy} onClick={saveUpdates}>{busy ? "Saving…" : "Save updates"}</Button></div>}
             <div className="detail-section timeline-section"><h4>Status history</h4>{!details.history.length ? <p>No history recorded.</p> : <div className="timeline">{details.history.map((item, index) => <div className="timeline-row" key={`${item.createdAt}-${index}`}><span className="timeline-dot"><Icon name={item.action === "submitted" ? "plus" : item.action === "status_changed" ? "activity" : "check"} size={13} /></span><div><strong>{item.action === "submitted" ? "Request submitted" : item.action === "status_changed" ? `${STATUS_LABELS[item.oldStatus] || item.oldStatus} → ${STATUS_LABELS[item.newStatus] || item.newStatus}` : item.action === "reassigned" && (item.oldTechnicianId || item.newTechnicianId) ? `Technician assignment: ${item.oldTechnicianName || "Unassigned"} → ${item.newTechnicianName || "Unassigned"}` : item.action === "reassigned" ? "MIS assignment updated" : item.action === "assessment_updated" ? "Assessment updated" : "Request updated"}</strong><small>{item.actorName || "System"} · {dateTime(item.createdAt)}</small></div></div>)}</div>}</div>
           </div>
         )}
+        {previewImage && <ImagePreviewModal image={previewImage} onClose={() => setPreviewImage(null)} />}
       </section>
     </div>
   );
@@ -613,7 +766,6 @@ function Overview({ role, user, onPage, onOpen }) {
     active: requests.filter((item) => ["in_progress", "waiting_on_requester"].includes(item.status)).length,
     resolved: requests.filter((item) => ["resolved", "closed"].includes(item.status)).length,
   }), [requests]);
-
   if (loading) return <Loading />;
   return (
     <>
@@ -623,7 +775,6 @@ function Overview({ role, user, onPage, onOpen }) {
         : <div className="stat-grid"><StatCard label={role === "faculty_staff" ? "My requests" : "Campus requests"} value={role === "faculty_staff" ? dashboard.total : requests.length} detail={role === "mis" ? "Showing latest assignments" : "All your support requests"} icon="file" tone="blue" /><StatCard label="New" value={statusCounts.new} icon="plus" tone="orange" /><StatCard label="In progress" value={statusCounts.active} icon="clock" tone="purple" /><StatCard label="Resolved" value={statusCounts.resolved} icon="check" tone="green" /></div>}
       <div className="overview-layout">
         <section className="panel overview-requests"><div className="panel-toolbar"><div><h2>{role === "faculty_staff" ? "Recent requests" : "Latest requests"}</h2><p>Most recent ICT support activity</p></div><button className="text-button" onClick={() => onPage("requests")}>View all <Icon name="chevron" size={14} /></button></div>{requests.length ? <div className="recent-list">{requests.slice(0, 5).map((item) => <button className="recent-item" key={item.id} onClick={() => onOpen(item.id)}><span className={`recent-icon recent-${item.status}`}><Icon name="file" size={17} /></span><span className="recent-copy"><strong>{item.title}</strong><small>{item.requestNumber} · {item.categoryName} · {dateTime(item.submittedAt)}</small></span><StatusBadge status={item.status} /><Icon name="chevron" className="recent-chevron" /></button>)}</div> : <EmptyState title="Nothing here yet" detail={role === "faculty_staff" ? "Your submitted requests will appear here." : "New campus support requests will appear here."} action={role === "faculty_staff" && <Button icon="plus" onClick={() => onPage("new-request")}>Submit a request</Button>} />}</section>
-        <aside className="overview-aside"><section className="welcome-card"><div className="welcome-art"><span className="welcome-orbit" /><span className="welcome-screen"><Icon name="briefcase" size={29} /></span></div><span className="eyebrow">HERE TO HELP</span><h3>Campus ICT support, all in one place.</h3><p>Submit your issue and follow updates from your dedicated support team.</p>{role === "faculty_staff" && <Button variant="light" onClick={() => onPage("new-request")}>Create a request <Icon name="chevron" size={15} /></Button>}{role === "administrator" && <Button variant="light" onClick={() => onPage("reports")}>View analytics <Icon name="chevron" size={15} /></Button>}</section><section className="quick-help"><span className="quick-help-icon"><Icon name="help" size={19} /></span><div><strong>Need a little help?</strong><p>Your request history and updates are available at any time.</p></div></section></aside>
       </div>
     </>
   );
@@ -878,6 +1029,8 @@ function TechniciansPage({ role }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
+  const [photoBusyId, setPhotoBusyId] = useState(null);
+  const [photoVersions, setPhotoVersions] = useState({});
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(EMPTY_TECHNICIAN);
 
@@ -948,6 +1101,28 @@ function TechniciansPage({ role }) {
     }
   }
 
+  async function uploadPhoto(event, record) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setPhotoBusyId(record.id);
+    setError("");
+    setNotice("");
+    const data = new FormData();
+    data.append("photo", file);
+    try {
+      const result = await api(`/api/admin/technicians/${record.id}/photo`, { method: "POST", body: data });
+      setPhotoVersions((current) => ({ ...current, [record.id]: result.photoVersion }));
+      setNotice(`Photo for ${record.name} was saved.`);
+      await load();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      input.value = "";
+      setPhotoBusyId(null);
+    }
+  }
+
   const filtered = technicians.filter((record) => (
     `${record.name} ${record.specialization} ${record.description} ${record.contact}`.toLowerCase().includes(search.toLowerCase())
   ));
@@ -967,7 +1142,7 @@ function TechniciansPage({ role }) {
             {filtered.map((record) => (
               <article className={`technician-card${record.isActive ? "" : " technician-inactive"}`} key={record.id}>
                 <div className="technician-card-head">
-                  <span className="avatar avatar-large">{initials(record.name)}</span>
+                  <Avatar name={record.name} photo={record.hasPhoto ? photoUrl(`/api/technicians/${record.id}/photo`, record.updatedAt, photoVersions[record.id]) : ""} className="avatar-large" />
                   <div className="technician-card-title"><h3>{record.name}</h3><span className={`account-state ${record.isActive ? "account-active" : "account-inactive"}`}>{record.isActive ? record.availability : "Removed"}</span></div>
                 </div>
                 {record.isPlaceholder && <span className="technician-sample">Sample placeholder</span>}
@@ -978,7 +1153,7 @@ function TechniciansPage({ role }) {
                   <span><strong>Gender</strong>{record.gender}</span>
                   <span><strong>Contact</strong><a href={`tel:${record.contact.replace(/[^\d+]/g, "")}`}>{record.contact}</a></span>
                 </div>
-                {canManage && <div className="technician-actions"><button className="text-button" onClick={() => openForm(record)}>Edit</button><button className="text-button" onClick={() => toggleActive(record)}>{record.isActive ? "Remove" : "Restore"}</button></div>}
+                {canManage && <div className="technician-actions"><label className="text-button technician-photo-upload">{photoBusyId === record.id ? "Uploading…" : record.hasPhoto ? "Change photo" : "Add photo"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusyId === record.id} onChange={(event) => uploadPhoto(event, record)} /></label><button className="text-button" onClick={() => openForm(record)}>Edit</button><button className="text-button" onClick={() => toggleActive(record)}>{record.isActive ? "Remove" : "Restore"}</button></div>}
               </article>
             ))}
           </div>
@@ -989,11 +1164,36 @@ function TechniciansPage({ role }) {
   );
 }
 
-function SettingsPage({ user, onLogout }) {
+function SettingsPage({ user, onLogout, onProfilePhotoChange }) {
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [photoNotice, setPhotoNotice] = useState("");
+
+  async function uploadPhoto(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const data = new FormData();
+    data.append("photo", file);
+    setPhotoBusy(true);
+    setPhotoError("");
+    setPhotoNotice("");
+    try {
+      const result = await api("/api/profile/photo", { method: "POST", body: data });
+      onProfilePhotoChange(result);
+      setPhotoNotice("Profile photo saved.");
+    } catch (requestError) {
+      setPhotoError(requestError.message);
+    } finally {
+      input.value = "";
+      setPhotoBusy(false);
+    }
+  }
+
   return (
     <>
       <PageHeading eyebrow="YOUR ACCOUNT" title="Account settings" description="Your RequestHub profile and secure session." />
-      <section className="panel settings-panel"><div className="settings-profile"><span className="avatar avatar-large">{initials(user.fullName)}</span><div><h2>{user.fullName}</h2><p>{ROLE_LABELS[user.role]}</p></div></div><div className="detail-facts settings-facts"><div><span>Institutional email</span><strong>{user.email}</strong></div><div><span>Account role</span><strong>{ROLE_LABELS[user.role]}</strong></div><div><span>Department ID</span><strong>{user.departmentId || "Not assigned"}</strong></div><div><span>Session security</span><strong>Protected sign-in · secure logout</strong></div></div><div className="form-actions"><Button variant="danger" icon="logout" onClick={onLogout}>Sign out of RequestHub</Button></div><p className="settings-note">For a password reset or changes to your profile, contact your RequestHub administrator.</p></section>
+      <section className="panel settings-panel"><div className="settings-profile"><ProfileAvatar user={user} className="avatar-large" /><div><h2>{user.fullName}</h2><p>{ROLE_LABELS[user.role]}</p></div></div><Notice>{photoNotice}</Notice><ErrorMessage>{photoError}</ErrorMessage><label className="button button-secondary profile-photo-upload">{photoBusy ? "Uploading photo…" : user.hasProfilePhoto ? "Change profile photo" : "Add profile photo"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={uploadPhoto} /></label><div className="detail-facts settings-facts"><div><span>Institutional email</span><strong>{user.email}</strong></div><div><span>Account role</span><strong>{ROLE_LABELS[user.role]}</strong></div><div><span>Department ID</span><strong>{user.departmentId || "Not assigned"}</strong></div><div><span>Session security</span><strong>Protected sign-in · secure logout</strong></div></div><div className="form-actions"><Button variant="danger" icon="logout" onClick={onLogout}>Sign out of RequestHub</Button></div><p className="settings-note">For a password reset or changes to your profile, contact your RequestHub administrator.</p></section>
     </>
   );
 }
@@ -1083,7 +1283,7 @@ export default function App() {
       case "technicians":
         return user.role === "administrator" || user.role === "mis" ? <TechniciansPage role={user.role} /> : <Overview role={user.role} user={user} onPage={setPage} onOpen={setOpenRequestId} />;
       case "settings":
-        return <SettingsPage user={user} onLogout={logout} />;
+        return <SettingsPage user={user} onLogout={logout} onProfilePhotoChange={(photo) => setUser((current) => ({ ...current, ...photo }))} />;
       default:
         return <Overview role={user.role} user={user} onPage={setPage} onOpen={setOpenRequestId} />;
     }

@@ -38,11 +38,12 @@ For a hosted MySQL service, use its TLS connection settings and set `DB_SSL=true
 - `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout`
 - `GET /api/admin/dashboard` with live MySQL request and user counts
 - Administrator-only user creation/editing, account activation, role assignment, and department/category management
-- Administrator-only request monitoring, workflow-validating request updates, reports, activity-log reads, and editable technician profiles
-- Faculty/Staff request submission with optional private attachments, own-request reads, status history, notifications, and satisfaction ratings
+- Administrator-only request monitoring, reversible request removal/restoration, workflow-validating request updates, reports, activity-log reads, and editable technician profiles with profile photos
+- Faculty/Staff, MIS, and Administrator users can change their JPEG, PNG, or WebP profile photo (up to 2 MB) from Account settings; selecting an avatar opens a larger preview
+- Faculty/Staff request submission with optional private attachments and image previews, own-request reads, status history, request comment threads, notifications, and satisfaction ratings
 - MIS request reads and assignment/status updates, including technician assignment, restricted to authorized workflow transitions and assigned work; MIS can view the active technician directory
 - Unique institutional email addresses, soft activation/deactivation of reference records, request history, ratings, and audit tables
-- Private attachment downloads authorized against the request owner or a privileged role
+- Private attachment downloads and image previews authorized against the request owner or a privileged role; MIS can view the Faculty requester profile, and Faculty can view the assigned MIS profile
 
 All database values supplied by API callers are sent through prepared statements. The server never includes password hashes in user responses. Each mutating browser request must include the configured same-origin `Origin` header; production cookies are HTTP-only, secure, and SameSite strict. Change `APP_ORIGIN` when the server's public origin is different.
 
@@ -69,7 +70,7 @@ npm.cmd --prefix web run dev
 
 Open `http://127.0.0.1:5173/`. Vite proxies `/api` requests to the local API. The development origin must be included in `APP_ORIGINS` in `server/.env`.
 
-The API migration `002_workflow_fields_notifications.sql` adds request location and assessment fields plus persistent notifications. `npm.cmd run migrate` applies any pending migrations; the migration runner records applied versions and skips them on later runs.
+The API migration `002_workflow_fields_notifications.sql` adds request location and assessment fields plus persistent notifications. Migration `006_request_comments.sql` adds request conversation threads and comment notifications. `npm.cmd run migrate` applies any pending migrations; the migration runner records applied versions and skips them on later runs.
 
 ## Validation
 
