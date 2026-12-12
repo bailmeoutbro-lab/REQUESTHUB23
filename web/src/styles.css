@@ -28,7 +28,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 3px s
 .app-shell { min-height: 100vh; display: flex; background: var(--bg); }
 .sidebar { position: fixed; inset: 0 auto 0 0; width: 248px; z-index: 30; display: flex; flex-direction: column; padding: 20px 14px 13px; color: #fff; background: var(--sidebar); }
 .sidebar-brand { min-height: 58px; display: flex; align-items: center; gap: 11px; padding: 0 9px 18px; }
-.sidebar-brand img { width: 42px; height: 42px; object-fit: contain; border-radius: 12px; padding: 3px; background: white; }
+.sidebar-brand img { width: 42px; height: 42px; object-fit: contain; border-radius: 12px; background: white; }
 .sidebar-brand span, .profile-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
 .sidebar-brand strong { font-family: Manrope, sans-serif; font-size: 16px; letter-spacing: -.3px; }
 .sidebar-brand small { color: #aebad1; font-size: 11px; }
@@ -206,9 +206,12 @@ h1, h2, h3, h4, p { margin-top: 0; }
 .upload-field strong { color: #40516f; font-size: 10px; }
 .upload-field small { color: #8b96a9; font-size: 9px; font-weight: 400; }
 .upload-field input { min-height: auto; padding: 0; border: 0; font-size: 10px; }
-.upload-image-previews { display: flex; flex-wrap: wrap; gap: 9px; }
-.upload-image-preview { width: 140px; display: grid; gap: 5px; padding: 6px; border: 1px solid #e8ebf2; border-radius: 7px; color: #53617a; background: #fff; text-align: left; font-size: 9px; }
-.upload-image-preview img { width: 126px; height: 82px; border-radius: 4px; object-fit: cover; }
+.upload-image-previews { display: grid; gap: 8px; }
+.upload-image-preview-heading { display: grid; gap: 3px; margin: 0; color: #53617a; font-size: 10px; font-weight: 600; }
+.upload-image-preview-heading span { color: #8b96a9; font-size: 9px; font-weight: 400; }
+.upload-image-preview-list { display: flex; flex-wrap: wrap; gap: 9px; }
+.upload-image-preview { width: 184px; display: grid; gap: 5px; padding: 6px; border: 1px solid #e8ebf2; border-radius: 7px; color: #53617a; background: #fff; text-align: left; font-size: 9px; }
+.upload-image-preview img { width: 170px; height: 112px; border-radius: 4px; background: #f3f5f9; object-fit: contain; }
 .upload-image-preview span, .attachment-preview-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-bar > select:focus, .form-grid select:focus, .form-stack input:focus, .form-stack select:focus, .form-stack textarea:focus, .detail-content select:focus, .detail-content textarea:focus { border-color: #99ace8; box-shadow: 0 0 0 3px rgb(66 105 218 / 9%); }
 .catalog-layout { display: grid; grid-template-columns: minmax(250px, .8fr) minmax(0, 1.5fr); align-items: start; gap: 15px; }
@@ -385,15 +388,15 @@ h1, h2, h3, h4, p { margin-top: 0; }
 .login-visual::before, .login-visual::after { position: absolute; right: 0; left: 0; height: 3px; background: var(--brand-gold); content: ""; }
 .login-visual::before { top: 0; }
 .login-visual::after { bottom: 0; }
-.login-seal-wrap { width: 230px; height: 230px; display: grid; place-items: center; margin-bottom: 34px; border: 2px solid var(--brand-gold); border-radius: 50%; background: #fff9e9; box-shadow: 0 12px 32px rgb(35 5 15 / 24%); }
-.login-seal-wrap img { width: 194px; height: 182px; object-fit: contain; }
+.login-seal-wrap { width: 230px; height: 230px; display: grid; place-items: center; margin-bottom: 34px; border-radius: 28px; background: #fff; box-shadow: 0 12px 32px rgb(35 5 15 / 24%); }
+.login-seal-wrap img { width: 100%; height: 100%; border-radius: inherit; object-fit: contain; }
 .login-visual-kicker { margin: 0 0 8px; color: #f0cf68; font-size: 10px; font-weight: 700; letter-spacing: 1.9px; }
 .login-visual h2 { margin: 0; color: #fff; font-family: Manrope, sans-serif; font-size: 27px; font-weight: 700; letter-spacing: -.5px; }
 .login-visual-rule { width: 42px; height: 2px; margin: 18px 0 15px; background: var(--brand-gold); }
 .login-visual-caption { max-width: 270px; margin: 0; color: #f0e2c5; font-size: 11px; line-height: 1.7; }
 .login-card { min-width: 0; display: grid; place-items: center; padding: 54px clamp(32px, 6vw, 78px); background: #fff; }
 .login-form-content { width: min(390px, 100%); }
-.login-mark { width: 48px; height: 48px; display: grid; place-items: center; margin: 0 auto 17px; border: 1px solid #efdfb8; border-radius: 50%; color: #741b32; background: #fff8e6; }
+.login-mark { width: 58px; height: 58px; display: block; margin: 0 auto 17px; border-radius: 12px; object-fit: contain; }
 .login-card .eyebrow { margin: 0 0 8px; color: #8c4b57; font-size: 9px; text-align: center; letter-spacing: 1.65px; }
 .login-card h1 { font-size: clamp(28px, 3vw, 35px); line-height: 1.2; text-align: center; }
 .login-description { margin-top: 8px; text-align: center; }
@@ -420,7 +423,7 @@ h1, h2, h3, h4, p { margin-top: 0; }
   .login-layout { width: min(520px, 100%); min-height: calc(100vh - 36px); grid-template-columns: 1fr; grid-template-rows: 235px 1fr; }
   .login-visual { padding: 24px 18px; }
   .login-seal-wrap { width: 102px; height: 102px; margin-bottom: 11px; }
-  .login-seal-wrap img { width: 86px; height: 80px; }
+  .login-seal-wrap img { width: 100%; height: 100%; }
   .login-visual-kicker { margin-bottom: 4px; font-size: 8px; }
   .login-visual h2 { font-size: 19px; }
   .login-visual-rule, .login-visual-caption { display: none; }
@@ -484,7 +487,7 @@ h1, h2, h3, h4, p { margin-top: 0; }
   .login-layout { min-height: calc(100vh - 28px); grid-template-columns: 1fr; grid-template-rows: auto 1fr; border-radius: 14px; }
   .login-visual { min-height: 210px; padding: 25px 18px 23px; }
   .login-seal-wrap { width: 96px; height: 96px; margin-bottom: 12px; }
-  .login-seal-wrap img { width: 80px; height: 76px; }
+  .login-seal-wrap img { width: 100%; height: 100%; }
   .login-visual-kicker { margin-bottom: 4px; font-size: 8px; letter-spacing: 1.4px; }
   .login-visual h2 { font-size: 19px; }
   .login-visual-rule, .login-visual-caption { display: none; }
@@ -539,7 +542,6 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline-color:
 .bar-purple, .bar-orange { background: #d8aa31; }
 .catalog-icon { color: #741b32; background: #f8ecee; }
 .attachment-link { color: #741b32; }
-.login-mark { color: #741b32; background: #f8e9ed; }
 .login-card { border-color: #eee4e5; }
 .login-footnote { color: #81747a; }
 .filter-bar > select:focus, .form-grid select:focus, .form-stack input:focus, .form-stack select:focus, .form-stack textarea:focus, .detail-content select:focus, .detail-content textarea:focus {

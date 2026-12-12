@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import universityLogo from "../../assets/Logo-DOh1oyg8.png";
 import { api, exportCsv, queryString } from "./api.js";
 import { Icon } from "./icons.jsx";
 
@@ -90,20 +89,23 @@ function SelectedImagePreviews({ files, onPreview }) {
   const [images, setImages] = useState([]);
   useEffect(() => {
     const previews = files
-      .filter((file) => file.type.startsWith("image/"))
+      .filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name))
       .map((file) => ({ file, source: URL.createObjectURL(file) }));
     setImages(previews);
     return () => previews.forEach((image) => URL.revokeObjectURL(image.source));
   }, [files]);
   if (!images.length) return null;
   return (
-    <div className="upload-image-previews">
-      {images.map((image) => (
-        <button type="button" className="upload-image-preview" key={`${image.file.name}-${image.file.lastModified}`} onClick={() => onPreview({ source: image.source, name: image.file.name })}>
-          <img src={image.source} alt="" />
-          <span>{image.file.name}</span>
-        </button>
-      ))}
+    <div className="upload-image-previews" aria-label="Selected image previews">
+      <p className="upload-image-preview-heading">Image previews <span>Click an image to enlarge it before submitting.</span></p>
+      <div className="upload-image-preview-list">
+        {images.map((image) => (
+          <button type="button" className="upload-image-preview" key={`${image.file.name}-${image.file.lastModified}`} aria-label={`Preview ${image.file.name}`} onClick={() => onPreview({ source: image.source, name: image.file.name })}>
+            <img src={image.source} alt="" />
+            <span>{image.file.name}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -237,16 +239,16 @@ function Login({ onLogin, initialError }) {
       <div className="login-layout">
         <section className="login-visual" aria-label="Liceo de Cagayan University">
           <div className="login-seal-wrap">
-            <img src="/liceo-seal.png" alt="Liceo de Cagayan University seal" />
+            <img src="/requesthub-logo.png" alt="RequestHub logo" />
           </div>
           <p className="login-visual-kicker">LICEO DE CAGAYAN UNIVERSITY</p>
-          <h2>Main Campus</h2>
+          <h2>RequestHub</h2>
           <span className="login-visual-rule" />
           <p className="login-visual-caption">Information and Communications Technology Services</p>
         </section>
         <section className="login-card">
           <div className="login-form-content">
-            <div className="login-mark"><Icon name="shield" size={22} /></div>
+            <img className="login-mark" src="/requesthub-logo.png" alt="RequestHub logo" />
             <p className="eyebrow">REQUESTHUB PORTAL</p>
             <h1>Welcome back</h1>
             <p className="page-description login-description">Use your Liceo Email</p>
@@ -305,7 +307,7 @@ function AppShell({ user, onLogout, children, navigation, page, setPage, notific
     <div className="app-shell">
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-brand">
-          <img src={universityLogo} alt="" />
+          <img src="/requesthub-logo.png" alt="" />
           <span><strong>RequestHub</strong><small>Liceo · Main Campus</small></span>
           <button className="icon-button sidebar-close" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
         </div>
